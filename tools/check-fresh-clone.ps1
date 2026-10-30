@@ -6,10 +6,12 @@
 #
 # Steps:
 #   1. git clone --no-hardlinks <Source> <WorkRoot>\es2. Source must be a local repository path, never a URL;
-#      -Ref checks out a branch, tag or commit of it afterwards. The clone gets a local.bazelrc with the
-#      dependency directory and the shared repository cache and disk cache below <OutputRoot>, without data.
-#   2. <clone>\tools\setup-dependencies.ps1 -VerifyOnly -Destination <Dependencies>: hashes and versions of the
-#      pinned tools; never downloads (a missing item is reported, not installed).
+#      -Ref checks out a branch, tag or commit of it afterwards. The clone gets a local.bazelrc without data,
+#      with the dependency directory and the repository cache and disk cache: those of <Source>\local.bazelrc
+#      (with its --repository_disable_download), else <OutputRoot>\cache\repos and <OutputRoot>\cache\disk.
+#   2. <clone>\tools\setup-dependencies.ps1 -VerifyOnly -Destination <Dependencies>: install records and versions
+#      of the pinned tools; never downloads (a missing item is reported, not installed). -VerifyOnly also keeps
+#      the script of an older commit (-Ref) from installing anything.
 #   3. bazel test <Targets> --test_env=ES2_DATA_ROOT= --repo_env=ES2_DATA_ROOT= --keep_going in the clone (the
 #      second flag empties @es2_data), with an output base and a repository contents cache of its own
 #      (<OutputBase> and <OutputBase>-contents). Skipped when step 2 found a missing or mismatched item
@@ -19,7 +21,7 @@
 #      data, and every failing test with the first error lines of its log.
 #   5. Always, also after errors: bazel shutdown of <OutputBase>, then deletion of the clone and of
 #      <WorkRoot> (unless -KeepClone). The output base itself is left for
-#      tools\clean-worker-bazel.ps1 (name it like a package, e.g. t-03-fresh).
+#      tools\clean-worker-bazel.ps1 (name it like a package, e.g. fresh-clone).
 #
 # Only the files committed in <Source> are cloned (uncommitted changes are not part of the check). The script
 # reads the main repository and the dependency directory and writes only below <WorkRoot>, <OutputBase>,
@@ -34,8 +36,12 @@ param(
     [string]$WorkRoot = '',
     [string]$ReportDirectory = '',
     [string]$Dependencies = '',
-    # The Bazel output root of local.bazelrc; the output base sits directly below it (default <OutputRoot>\t-03-fresh).
+    # The Bazel output root (default: that of <Source>\local.bazelrc, else the main checkout's build\bazel); the
+    # output base sits directly below it (default <OutputRoot>\t-03-fresh).
     [string]$OutputRoot = '',
+    # Default: those of <Source>\local.bazelrc, else <OutputRoot>\cache\repos and <OutputRoot>\cache\disk.
+    [string]$RepositoryCache = '',
+    [string]$DiskCache = '',
     [string]$OutputBase = '',
     [string[]]$Targets = @('//...'),
     [int]$Cpu = 4,
@@ -52,8 +58,21 @@ if (!$Source -or !$Dependencies -or !$OutputRoot) {
     $es2 = Get-Es2Layout
     if (!$Source) { $Source = $es2.Repository }
     if (!$Dependencies) { $Dependencies = $es2.Dependencies }
-    if (!$OutputRoot) { $OutputRoot = $es2.BazelOutputRoot }
 }
+# Bazel's locations in the source's local.bazelrc (tools\write-local-bazelrc.ps1), for those not given.
+$SourceRc = @{}
+if (Test-Path -LiteralPath $Source -PathType Container) {
+    $rcPath = Join-Path $Source 'local.bazelrc'
+    if (Test-Path -LiteralPath $rcPath -PathType Leaf) {
+        foreach ($line in Get-Content -LiteralPath $rcPath) {
+            if ($line -match '^\s*(?:startup|common)\s+"?--(output_user_root|repository_cache|disk_cache)=([^"]+?)"?\s*$') { $SourceRc[$Matches[1]] = $Matches[2] }
+            elseif ($line -match '^\s*common\s+--repository_disable_download\s*$') { $SourceRc['repository_disable_download'] = $true }
+        }
+    }
+}
+if (!$OutputRoot) { $OutputRoot = if ($SourceRc['output_user_root']) { $SourceRc['output_user_root'] } else { $es2.BazelOutputRoot } }
+if (!$RepositoryCache) { $RepositoryCache = if ($SourceRc['repository_cache']) { $SourceRc['repository_cache'] } else { Join-Path $OutputRoot 'cache\repos' } }
+if (!$DiskCache) { $DiskCache = if ($SourceRc['disk_cache']) { $SourceRc['disk_cache'] } else { Join-Path $OutputRoot 'cache\disk' } }
 $Started = [DateTime]::UtcNow
 $stamp = $Started.ToString('yyyyMMddTHHmmssZ')
 if (!$WorkRoot) { $WorkRoot = Join-Path ([IO.Path]::GetTempPath()) "es2-fresh-clone-$stamp" }
@@ -87,7 +106,7 @@ if ($WorkRoot -ieq $ReportDirectory -or (Test-Inside $ReportDirectory $WorkRoot)
 # The output base must look like a worker package base (tools\clean-worker-bazel.ps1 deletes those) and sit
 # directly below <OutputRoot>, never on the shared directories or the main tree's hashed base.
 $leaf = Split-Path -Leaf $OutputBase
-if ($leaf -cnotmatch '^[a-z][a-z0-9]*(-[a-z0-9]+)+$') { Stop-Refused "OutputBase name '$leaf' must look like a package name such as t-03-fresh" }
+if ($leaf -cnotmatch '^[a-z][a-z0-9]*(-[a-z0-9]+)+$') { Stop-Refused "OutputBase name '$leaf' must look like a package name such as fresh-clone" }
 if ((Split-Path -Parent $OutputBase) -ine $OutputRoot) { Stop-Refused "OutputBase must be directly below ${OutputRoot}: $OutputBase" }
 if ($Cpu -lt 1) { Stop-Refused '-Cpu must be at least 1' }
 $ContentsCache = "$OutputBase-contents"
@@ -142,10 +161,11 @@ try {
         if ($code -ne 0) { throw "git checkout $Ref failed (exit $code), see $cloneLog" }
     }
     $bazelDeps = $Dependencies -replace '\\', '/'
-    $bazelOut = $OutputRoot -replace '\\', '/'
     $bazelPwsh = $(if ($env:ES2_PWSH) { $env:ES2_PWSH } else { (Get-Process -Id $PID).Path }) -replace '\\', '/'
-    $localRc = @("common `"--repository_cache=$bazelOut/cache/repos`"", "common `"--disk_cache=$bazelOut/cache/disk`"",
-        "common `"--repo_env=ES2_DEPENDENCIES=$bazelDeps`"", "common `"--repo_env=ES2_PWSH=$bazelPwsh`"", "build `"--action_env=PATH=$bazelDeps/llvm-mingw/bin;C:/Windows/System32`"")
+    $localRc = @("common `"--repository_cache=$($RepositoryCache -replace '\\', '/')`"", "common `"--disk_cache=$($DiskCache -replace '\\', '/')`"")
+    if ($SourceRc['repository_disable_download']) { $localRc += 'common --repository_disable_download' }
+    $localRc += @("common `"--repo_env=ES2_DEPENDENCIES=$bazelDeps`"", "common `"--repo_env=ES2_PWSH=$bazelPwsh`"",
+        "build `"--action_env=PATH=$bazelDeps/llvm-mingw/bin;C:/Windows/System32`"")
     [IO.File]::WriteAllText((Join-Path $Clone 'local.bazelrc'), (($localRc -join "`n") + "`n"), (New-Object Text.UTF8Encoding $false))
     $SourceCommit = (& $Git -C $Clone rev-parse HEAD).Trim()
     $branchName = (& $Git -C $Clone rev-parse --abbrev-ref HEAD).Trim()
@@ -269,9 +289,9 @@ foreach ($v in $Verify) { $md.Add("| $($v.Status) | $($v.Item) | $($v.Detail -re
 $md.Add('')
 $md.Add('## What a fresh machine needs')
 $md.Add('')
-$md.Add('- Windows x64 with git, PowerShell 7 (`pwsh.exe` on PATH, or `ES2_PWSH`), the system Bazel named by `.bazelversion` on PATH and `C:\Windows\SysWOW64\ddraw.dll`; 7-Zip only for the installers.')
-$md.Add('- The dependency directory beside the checkout (or `ES2_DEPENDENCIES`) with `python` (pinned copy), `llvm-mingw`, `sdl3-3.4.18`, and the `local.bazelrc` of `tools\write-local-bazelrc.ps1` (Bazel `--output_user_root`, repository cache and disk cache in the main checkout''s ignored `build\bazel`).')
-$md.Add('- Network access on the first build: Bazel fetches the pinned BCR modules and its own JDK runtime unless the repository cache already holds them.')
+$md.Add('- Windows x64 with git, PowerShell 7 (`pwsh.exe` on PATH, or `ES2_PWSH`), the Bazel named by `.bazelversion` (on PATH, or `ES2_BAZEL`) and `C:\Windows\SysWOW64\ddraw.dll`.')
+$md.Add('- The dependency directory beside the checkout (or `ES2_DEPENDENCIES`) with `python`, `llvm-mingw` and `sdl3`, each with the `install.json` of its pinned archive (docs/dependencies.md), and the `local.bazelrc` of `tools\write-local-bazelrc.ps1` (Bazel `--output_user_root`, repository cache and disk cache).')
+$md.Add('- Network access on the first build: Bazel fetches the pinned BCR modules and its own JDK runtime unless the repository cache already holds them (with `--repository_disable_download` it must).')
 $md.Add('- Original game data is not needed for the build and the quick tests; real-data tests skip when `ES2_DATA_ROOT` is empty.')
 $md.Add('')
 $md.Add('Absolute paths in `.bazelrc`, `MODULE.bazel` and `*.bzl` / `BUILD.bazel` (comments excluded):')

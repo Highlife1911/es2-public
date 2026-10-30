@@ -27,7 +27,7 @@ filegroup(name = "empty")
 [
     cc_toolchain(
         name = arch + "_cc",
-        toolchain_identifier = "llvm-mingw-20260922-" + arch,
+        toolchain_identifier = "llvm-mingw-20261006-" + arch,
         toolchain_config = ":" + arch + "_config",
         all_files = ":" + arch + "_files",
         compiler_files = ":" + arch + "_files",

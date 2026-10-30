@@ -7,10 +7,12 @@ bazel\\output, a fake `bazel.cmd` (a Python script that logs its working directo
 clones the throwaway repository. No real Bazel is started and the real checkout, the real dependency directory and
 es2-data are never touched.
 
-The real tools/setup-dependencies.ps1 and setup-platform-dependencies.ps1 run with -VerifyOnly against empty and
-half-filled dependency directories below the temporary directory (nothing may be created or downloaded).
+The real tools/setup-dependencies.ps1, setup-platform-dependencies.ps1 and setup-web-dependencies.ps1 run against
+empty and half-filled dependency directories below the temporary directory: they report what is missing or differs
+from the pins and create, download and write nothing.
 
-usage: test_fresh_clone.py <check-fresh-clone.ps1> <setup-dependencies.ps1> <setup-platform-dependencies.ps1> <python_tree_digest.py>
+usage: test_fresh_clone.py <check-fresh-clone.ps1> <setup-dependencies.ps1> <setup-platform-dependencies.ps1>
+       <Es2Dependencies.psm1> <setup-web-dependencies.ps1>
 """
 import json
 import os
@@ -21,7 +23,7 @@ import sys
 import tempfile
 
 SCRIPT = Path(sys.argv[1]).resolve()
-SETUP_FILES = [Path(a).resolve() for a in sys.argv[2:5]]
+SETUP_FILES = [Path(a).resolve() for a in sys.argv[2:6]]
 PWSH = Path(os.environ.get("ES2_PWSH") or shutil.which("pwsh") or "")
 if not PWSH.name or not PWSH.exists():
     PWSH = Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
@@ -59,7 +61,7 @@ if ($env:FAKE_VERIFY_FAIL) {
     Write-Output '1 item(s) missing or mismatched.'
     exit 1
 }
-Write-Output '[OK] Python 3.12.14 - tree digest matches'
+Write-Output '[OK] Python 3.14.2 - install record matches'
 exit 0
 """
 
@@ -110,7 +112,7 @@ class Fixture:
         self.deps = tmp / "deps"
         self.fake = tmp / "fake"
         self.work = tmp / "work"
-        self.base = self.deps / "bazel/output/t-99-fresh"
+        self.base = self.deps / "bazel/output/fresh-clone"
         (self.deps / "bazel/output").mkdir(parents=True)
         self.fake.mkdir()
         self.src.mkdir()
@@ -160,8 +162,21 @@ class Fixture:
 
 
 
+def install_record(folder, name, version, archives, **extra):
+    """An install.json as docs/dependencies.md describes it."""
+    write_lf(folder / "install.json", json.dumps(dict(name=name, version=version, archives=archives, **extra), indent=2))
+
+
+def files_below(path):
+    return sorted(p.relative_to(path).as_posix() for p in path.rglob("*") if p.is_file())
+
+
+SDL3 = ("sdl3", "3.4.20", {"SDL3-devel-3.4.20-mingw.zip": "5d321d3d2d499cfabad3023921e4b56bbec03558060f4e195ce626d200126442"})
+FFMPEG = ("ffmpeg", "9.0.2", {"ffmpeg-9.0.2-full_build.zip": "759d0a9831c436a0eb331ad36f236c06cb04aaa0005da46571f0e9d3d9206f6b"})
+
+
 def verify_only_tests(tmp):
-    """setup-dependencies.ps1 -VerifyOnly: reports missing items, exits 1, writes and downloads nothing."""
+    """The setup scripts only verify: they report missing items, exit 1, and create, write and download nothing."""
     repo = tmp / "vrepo"
     for source in SETUP_FILES:
         (repo / "tools").mkdir(parents=True, exist_ok=True)
@@ -179,22 +194,55 @@ def verify_only_tests(tmp):
                            creationflags=NO_WINDOW, timeout=120)
         return r.returncode, r.stdout + r.stderr
 
-    code, text = run_setup("setup-dependencies.ps1", "-VerifyOnly", "-Destination", deps)
-    check(code == 1, text)
-    for needle in ("[MISSING] Python 3.12.14", "[MISSING] llvm-mingw", "[MISSING] sdl3-3.4.18",
-                   "[MISSING] PowerShell 7", "[MISSING] ddraw.dll", "item(s) missing or mismatched"):
-        check(needle in text, (needle, text))
-    check("reference/" not in text, text)   # the reference repositories are not checked
-    check(not deps.exists(), "-VerifyOnly created the dependency directory")
-    # -Platform -VerifyOnly: trees present without kept archives are fine, a kept archive must match its pin.
-    (deps / "sdl3-3.4.18").mkdir(parents=True)
+    # -VerifyOnly is still accepted; with or without it the script only checks.
+    for args in (("-VerifyOnly",), ()):
+        code, text = run_setup("setup-dependencies.ps1", *args, "-Destination", deps)
+        check(code == 1, text)
+        for needle in ("[MISSING] Python 3.14.2", "cpython-3.14.2+20251209-x86_64-pc-windows-msvc-install_only.tar.gz",
+                       "[MISSING] llvm-mingw", "llvm-mingw-20261006-ucrt-x86_64.zip", "[MISSING] SDL3 3.4.20",
+                       "SDL3-devel-3.4.20-mingw.zip", "[MISSING] PowerShell 7", "[MISSING] ddraw.dll",
+                       "item(s) missing or mismatched"):
+            check(needle in text, (needle, text))
+        check("reference/" not in text, text)   # the reference repositories are not checked
+        check(not deps.exists(), "the check created the dependency directory")
+    # SDL3: the install record must name the pin and both targets must be complete.
+    sdl3 = deps / "sdl3"
+    install_record(sdl3, "sdl3", "3.4.18", {"SDL3-devel-3.4.18-mingw.zip": "0" * 64})
+    code, text = run_setup("setup-dependencies.ps1", "-Platform", "-Destination", deps)
+    check(code == 1 and "[MISMATCH] SDL3 3.4.20" in text and "it names sdl3 3.4.18" in text
+          and "archive SDL3-devel-3.4.20-mingw.zip has no entry" in text, text)
+    install_record(sdl3, *SDL3)
+    code, text = run_setup("setup-platform-dependencies.ps1", "-Destination", deps)
+    check(code == 1 and "[MISSING] SDL3 3.4.20" in text and "incomplete" in text, text)
+    for arch in ("i686", "x86_64"):
+        for name in ("include/SDL3/SDL.h", "lib/libSDL3.dll.a", "bin/SDL3.dll"):
+            write_lf(sdl3 / f"{arch}-w64-mingw32" / name, "")
+    before = files_below(deps)
     code, text = run_setup("setup-dependencies.ps1", "-Platform", "-VerifyOnly", "-Destination", deps)
-    check(code == 0 and text.count("[OK] sdl3-3.4.18") == 1 and "[MISSING]" not in text, text)
-    (deps / "downloads").mkdir()
-    (deps / "downloads/SDL3-devel-3.4.18-mingw.zip").write_bytes(b"not the pinned archive")
-    code, text = run_setup("setup-platform-dependencies.ps1", "-VerifyOnly", "-Destination", deps)
-    check(code == 1 and "[MISMATCH] sdl3-3.4.18" in text, text)
-    check(sorted(p.name for p in deps.rglob("*") if p.is_file()) == ["SDL3-devel-3.4.18-mingw.zip"], "-VerifyOnly wrote a file")
+    check(code == 0 and text.count("[OK] SDL3 3.4.20") == 1 and "[MISSING]" not in text, text)
+    check(files_below(deps) == before, "the check wrote a file")
+    # Web dependencies: every pin missing in an empty directory, a record that differs from the pin is a mismatch.
+    web = tmp / "webdeps"
+    for args in (("setup-web-dependencies.ps1", "-Destination", web), ("setup-dependencies.ps1", "-Web", "-VerifyOnly", "-Destination", web)):
+        code, text = run_setup(*args)
+        check(code == 1, text)
+        for needle in ("[MISSING] emsdk 7.0.1", "emsdk-7.0.1.tar.gz", "9146b21a8350e85c9934cf570f7a6ceb7470623b-wasm-binaries.zip",
+                       "node-v24.19.0-win-x64.zip", "[MISSING] FFmpeg 9.0.2", "ffmpeg-9.0.2-full_build.zip",
+                       "item(s) missing or mismatched"):
+            check(needle in text, (needle, text))
+        check(not web.exists(), "the check created the dependency directory")
+    install_record(web / "emsdk", "emsdk", "7.0.1", {"emsdk-7.0.1.tar.gz": "0" * 64}, tag="7.0.1",
+                   release="9146b21a8350e85c9934cf570f7a6ceb7470623b")
+    install_record(web / "ffmpeg", FFMPEG[0], "9.0.1", FFMPEG[2])
+    before = files_below(web)
+    code, text = run_setup("setup-web-dependencies.ps1", "-Destination", web)
+    check(code == 1 and "[MISMATCH] emsdk 7.0.1" in text and "archive emsdk-7.0.1.tar.gz has 000" in text
+          and "archive node-v24.19.0-win-x64.zip has no entry" in text, text)
+    check("[MISMATCH] FFmpeg 9.0.2" in text and "it names ffmpeg 9.0.1" in text, text)
+    install_record(web / "ffmpeg", *FFMPEG)
+    code, text = run_setup("setup-web-dependencies.ps1", "-Destination", web)
+    check(code == 1 and "[MISSING] FFmpeg 9.0.2" in text and "ffmpeg.exe absent" in text, text)
+    check(files_below(web) == before, "the check wrote a file")
 
 
 def main():
@@ -210,7 +258,7 @@ def main():
             ("notgit", (), {"source": tmp / "fake" / "."}, "not a git repository"),
             ("name", (), {"OutputBase": fx.deps / "bazel/output/main"}, "package name"),
             ("shared", (), {"OutputBase": fx.deps / "bazel/output/cache"}, "package name"),
-            ("outside", (), {"OutputBase": tmp / "elsewhere/t-99-fresh"}, "directly below"),
+            ("outside", (), {"OutputBase": tmp / "elsewhere/fresh-clone"}, "directly below"),
             ("inside-source", (), {"WorkRoot": fx.src / "clone"}, "overlaps Source"),
             ("inside-deps", (), {"WorkRoot": fx.deps / "clone"}, "overlaps the dependency"),
             ("cpu", (), {"Cpu": 0}, "-Cpu"),
@@ -239,7 +287,7 @@ def main():
         check("//core:a_test" not in body.split("## Tests that skipped")[1].split("## Failing")[0], "non-skipping test listed as skipped")
         check("`X:/tools/llvm-mingw`" in body and "D:/ignored" not in body, body)
         check("[OK] Bazel".replace("[OK] ", "| OK | ") in body, body)
-        check("removed" in body and "clean-worker-bazel.ps1 t-99-fresh" in body, body)
+        check("removed" in body and "clean-worker-bazel.ps1 fresh-clone" in body, body)
         summary = json.loads((report / "summary.json").read_bytes().decode("utf-8"))
         check(summary["pass"] is True and summary["clone_removed"] is True and len(summary["tests"]) == 3, summary)
         check((report / "bep.json").exists() and (report / "bazel-test.log").exists(), "evidence files")

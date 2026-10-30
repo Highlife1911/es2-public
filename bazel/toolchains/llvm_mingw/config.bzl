@@ -71,7 +71,7 @@ def _impl(ctx):
     root = HOST_DEPENDENCIES + "/llvm-mingw"
     return cc_common.create_cc_toolchain_config_info(
         ctx = ctx,
-        toolchain_identifier = "llvm-mingw-20260922-" + ctx.attr.arch,
+        toolchain_identifier = "llvm-mingw-20261006-" + ctx.attr.arch,
         host_system_name = "x86_64-w64-mingw32",
         target_system_name = ctx.attr.arch + "-w64-mingw32",
         target_cpu = "x64_windows" if ctx.attr.arch == "x86_64" else "x86_windows",

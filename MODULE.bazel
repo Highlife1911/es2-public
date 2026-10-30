@@ -3,22 +3,62 @@ module(name = "es2", version = "0.1.0")
 bazel_dep(name = "rules_cc", version = "0.2.26")
 bazel_dep(name = "platforms", version = "1.1.0")
 bazel_dep(name = "bazel_skylib", version = "1.9.2")
+bazel_dep(name = "brotli", version = "1.2.1")
 
 # The dependency directory and host tools (bazel/platforms/host_repository.bzl);
 # the local toolchains below take their paths relative to it.
 es2_host = use_repo_rule("//bazel/platforms:host_repository.bzl", "es2_host")
-es2_host(name = "es2_host")
+# The pins: each tool's folder in the dependency directory must hold an
+# install.json naming this version and the SHA-256 of this archive
+# (docs/dependencies.md). tools/setup-*dependencies.ps1 check the same pins.
+PYTHON_VERSION = "3.14.2"
+PYTHON_ARCHIVE = "cpython-3.14.2+20251209-x86_64-pc-windows-msvc-install_only.tar.gz"
+PYTHON_SHA256 = "0d660bba9f58cb552e7e99e1f96a9c67b41618c9b8d29f9f3515fe2b5ad1966e"
+
+es2_host(
+    name = "es2_host",
+    python_version = PYTHON_VERSION,
+    python_archive = PYTHON_ARCHIVE,
+    python_sha256 = PYTHON_SHA256,
+    ffmpeg_version = "9.0.2",
+    ffmpeg_archive = "ffmpeg-9.0.2-full_build.zip",
+    ffmpeg_sha256 = "759d0a9831c436a0eb331ad36f236c06cb04aaa0005da46571f0e9d3d9206f6b",
+)
 
 sdl3_repository = use_repo_rule("//bazel/toolchains/sdl3:repository.bzl", "sdl3_repository")
 sdl3_repository(
     name = "sdl3",
-    path = "sdl3-3.4.18",
+    path = "sdl3",
+    version = "3.4.20",
+    archive = "SDL3-devel-3.4.20-mingw.zip",
+    sha256 = "5d321d3d2d499cfabad3023921e4b56bbec03558060f4e195ce626d200126442",
 )
 
 llvm_mingw_repository = use_repo_rule("//bazel/toolchains/llvm_mingw:repository.bzl", "llvm_mingw_repository")
 llvm_mingw_repository(
     name = "llvm_mingw",
     path = "llvm-mingw",
+    version = "20261006",
+    archive = "llvm-mingw-20261006-ucrt-x86_64.zip",
+    sha256 = "317492c456aa27ee607a5919f1d2d38dcdc1112516a24d0bf4b00d078f52d17a",
+)
+
+emscripten_repository = use_repo_rule("//bazel/toolchains/emscripten:repository.bzl", "emscripten_repository")
+emscripten_repository(
+    name = "emscripten",
+    path = "emsdk",
+    version = "7.0.1",
+    release = "9146b21a8350e85c9934cf570f7a6ceb7470623b",
+    archives = {
+        "emsdk-7.0.1.tar.gz": "bfd13deac54e4cbefac37aec0277a24f46c33823c17004d99caa62b37f122bf3",
+        "9146b21a8350e85c9934cf570f7a6ceb7470623b-wasm-binaries.zip": "5a8913d76bd0f36ca575864236fc5049cd25a7cbe5d4d730b9814f50f8755a81",
+        "node-v24.19.0-win-x64.zip": "57f71ab3652e797d84acddc79c81cc9ff1c6ddb2a1974cdb83f00fee9bff4c73",
+    },
+    # The emsdk runs on the pinned Python above.
+    python = "python",
+    python_version = PYTHON_VERSION,
+    python_archive = PYTHON_ARCHIVE,
+    python_sha256 = PYTHON_SHA256,
 )
 
 # The optional proxy's explicit local export-generation inputs.
@@ -44,4 +84,5 @@ es2_recorded_inputs(name = "es2_recorded")
 register_toolchains(
     "//bazel/toolchains/llvm_mingw:windows_x86",
     "//bazel/toolchains/llvm_mingw:windows_x86_64",
+    "//bazel/toolchains/emscripten:wasm32_emscripten",
 )

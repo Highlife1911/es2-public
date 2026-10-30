@@ -17,7 +17,8 @@ $script:SessionHint = ''
 function Get-Es2Layout {
     # The machine layout: the main checkout (also when called from a worktree, through git's common
     # directory), its build\ directory, and es2-data and es2-dependencies beside it. ES2_DATA_REPO and
-    # ES2_DEPENDENCIES override the two siblings.
+    # ES2_DEPENDENCIES override the two siblings. es2-data holds the raw CD image (Image) and the
+    # first installation (DataInstallation) in game\ (docs/dependencies.md).
     $repository = $null
     try {
         $common = & git -C $PSScriptRoot rev-parse --path-format=absolute --git-common-dir 2>$null
@@ -32,6 +33,7 @@ function Get-Es2Layout {
     [pscustomobject]@{
         Repository = $repository; Build = $build; Extracted = (Join-Path $build 'extracted'); Installs = (Join-Path $build 'installs')
         BazelOutputRoot = (Join-Path $build 'bazel'); DataRepository = $data; Dependencies = $dependencies
+        Image = (Join-Path $data 'game\EarthSiege2_Freeware_GoldGames_1r11_withAudio.iso'); DataInstallation = (Join-Path $data 'game\native-r111')
         Python = (Join-Path $dependencies 'python\python.exe'); Objdump = (Join-Path $dependencies 'llvm-mingw\bin\llvm-objdump.exe')
     }
 }

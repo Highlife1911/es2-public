@@ -1,8 +1,9 @@
 # The machine's paths are in the git-ignored local.bazelrc that
 # tools/write-local-bazelrc.ps1 writes (imported at the end): Bazel's output
-# root, repository cache and disk cache in the main checkout's build/bazel
-# (worktrees share them), the dependency directory (ES2_DEPENDENCIES), the
-# compiler PATH and the data roots of the tests. Disk cache entries are
+# root, repository cache and disk cache (default the main checkout's
+# build/bazel, which worktrees share; they may also lie in a shared dependency
+# directory), the dependency directory (ES2_DEPENDENCIES), the compiler PATH
+# and the data roots of the tests. Disk cache entries are
 # garbage-collected in the background once the server is idle.
 common --experimental_disk_cache_gc_max_size=15G
 common --repo_env=BAZEL_DO_NOT_DETECT_CPP_TOOLCHAIN=1
@@ -15,6 +16,12 @@ build --action_env=CC=
 build --action_env=CXX=
 build --action_env=PYTHONDONTWRITEBYTECODE=1
 build --symlink_prefix=/
+
+# --config=wasm builds libraries and binaries for wasm32-emscripten with the
+# toolchain in bazel/toolchains/emscripten (bazel/defs/wasm.bzl). The wasm
+# tests are ordinary targets of the default configuration: wasm_binary and
+# wasm_cc_test switch the platform for the code under test only.
+build:wasm --platforms=//bazel/platforms:wasm32_emscripten
 test --test_output=errors
 
 # Tests. The real-data tests read the extracted CD at ES2_DATA_ROOT and skip

@@ -1,6 +1,6 @@
 # SHA-256; original supplied media and unmodified extracted reference files
-# Paths: archive/ below the dependency directory, extracted/ below the checkout's build/.
-b192b7235833f7532fe2b8b4f100e02e9e87b984863c7c1eb0e9c186681f75ca  archive/EarthSiege2_Freeware_GoldGames_1r11_withAudio.iso
+# Paths: game/ below es2-data, extracted/ below the checkout's build/.
+b192b7235833f7532fe2b8b4f100e02e9e87b984863c7c1eb0e9c186681f75ca  game/EarthSiege2_Freeware_GoldGames_1r11_withAudio.iso
 29d1e0ef45786b53e58608d7b5484c6fc9e96bf6492f7f30020e26cf32c15c72  extracted/earthsiege2-data.iso
 83df6d98760323a19bb83b358727bbfead78ae305a8a713c97180c073059df8d  extracted/cd/SETUP.EXE
 47593f5941922ad61d6903829afbe3515750989ec91aac13ce6733109f0f4384  extracted/cd/VER95/ES.EXE

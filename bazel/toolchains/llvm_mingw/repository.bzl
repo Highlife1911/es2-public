@@ -1,12 +1,13 @@
 """Expose the already-installed SDK as declared local inputs, without fetching."""
 
-load("//bazel/platforms:host_repository.bzl", "dependencies_root")
+load("//bazel/platforms:host_repository.bzl", "dependencies_root", "require_installation")
 
 def _llvm_mingw_repository(ctx):
+    require_installation(ctx, ctx.attr.path, "llvm-mingw", ctx.attr.version, {ctx.attr.archive: ctx.attr.sha256})
     path = dependencies_root(ctx) + "/" + ctx.attr.path
     root = ctx.path(path)
     if not root.get_child("bin/clang.exe").exists:
-        fail("The configured LLVM-MinGW installation is missing: " + path)
+        fail("The pinned LLVM-MinGW %s is incomplete (no bin/clang.exe): %s" % (ctx.attr.version, path))
     ctx.symlink(root, "sdk")
     ctx.file("BUILD.bazel", """
 package(default_visibility = ["//visibility:public"])
@@ -19,6 +20,12 @@ filegroup(name = "x86_64_sdk", srcs = glob(["sdk/x86_64-w64-mingw32/**", "sdk/li
 
 llvm_mingw_repository = repository_rule(
     implementation = _llvm_mingw_repository,
-    attrs = {"path": attr.string(mandatory = True)},
+    attrs = {
+        # Below the dependency directory.
+        "path": attr.string(mandatory = True),
+        "version": attr.string(mandatory = True),
+        "archive": attr.string(mandatory = True),
+        "sha256": attr.string(mandatory = True),
+    },
     local = True,
 )
